@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Search, Star, Clock, ChefHat, 
-  Sparkles, X, ArrowRight, Bookmark, Edit2, Trash2, LogIn, LogOut, User
+import {
+  Search, Star, Clock, ChefHat,
+  Sparkles, X, ArrowRight, Bookmark, Edit2, Trash2
 } from 'lucide-react';
 
 export default function App() {
@@ -15,13 +15,14 @@ export default function App() {
   const [savedRecipeIds, setSavedRecipeIds] = useState([1]);
   const [toastMessage, setToastMessage] = useState('');
 
-  // Authentication State
-  const [currentUser, setCurrentUser] = useState(null);
-  const [showLoginModal, setShowLoginModal] = useState(false);
-  const [loginUsername, setLoginUsername] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [loginError, setLoginError] = useState('');
-  const [loginLoading, setLoginLoading] = useState(false);
+  // NEW: login state (the token is sent with edit and delete requests)
+  const [currentUser, setCurrentUser] = useState(() => JSON.parse(localStorage.getItem('tb_user') || 'null'));
+  const [token, setToken] = useState(() => localStorage.getItem('tb_token') || '');
+  const [loginForm, setLoginForm] = useState({ username: '', password: '' });
+
+  // NEW: sign-up state
+  const [showSignup, setShowSignup] = useState(false);
+  const [signupForm, setSignupForm] = useState({ username: '', email: '', password: '' });
 
   // Pantry Matcher state
   const [pantryIngredients, setPantryIngredients] = useState([
@@ -31,24 +32,25 @@ export default function App() {
 
   // Fetch all recipes from MySQL backend
   const fetchAllRecipes = () => {
-    setLoading(true);
     fetch('http://localhost:5000/api/recipes')
       .then(res => res.json())
       .then(data => {
         if (Array.isArray(data)) {
           const mapped = data.map(r => ({
-            id: r.recipe_id || r.id,
-            title: r.title || r.recipe_name || 'Untitled Recipe',
-            subtitle: r.description || '',
-            category: r.category || 'Main Course',
-            difficulty: r.difficulty || 'Medium',
-            prepTime: `${r.prep_time || 15} mins`,
-            cookTime: `${r.cook_time || 30} mins`,
-            servings: r.servings || 4,
+            id: r.recipe_id,
+            title: r.title,
+            subtitle: r.description,
+            category: r.category,
+            difficulty: r.difficulty,
+            prepTime: `${r.prep_time} mins`,
+            cookTime: `${r.cook_time} mins`,
+            servings: r.servings,
             calories: r.calories || 320,
-            rating: parseFloat(r.average_rating || r.rating) || 5.0,
-            reviewsCount: r.rating_count || r.reviews_count || 0,
+            rating: parseFloat(r.rating) || 5.0,
+            reviewsCount: r.reviews_count || 0,
             author: r.author || 'Chef',
+            authorId: r.author_id,
+            image: r.image_url,
             ingredients: [],
             steps: []
           }));
@@ -78,14 +80,12 @@ export default function App() {
       const detailed = await res.json();
       setSelectedRecipe({
         ...recipe,
-        ingredients: detailed.ingredients && detailed.ingredients.length > 0
-          ? detailed.ingredients.map(i => `${i.quantity || i.amount || ''} ${i.unit || ''} ${i.name || ''}`.trim())
+        ingredients: detailed.ingredients
+          ? detailed.ingredients.map(i => `${i.amount} ${i.unit} ${i.name}`)
           : ['No ingredient details available.'],
-        steps: detailed.instructions && detailed.instructions.length > 0
-          ? detailed.instructions.map(s => s.instruction_text || s)
-          : (detailed.steps && detailed.steps.length > 0
-              ? detailed.steps.map(s => s.instruction_text || s)
-              : ['No instruction steps available.'])
+        steps: detailed.steps
+          ? detailed.steps.map(s => s.instruction_text)
+          : ['No instruction steps available.']
       });
     } catch (err) {
       console.error("Error fetching recipe details:", err);
@@ -93,60 +93,74 @@ export default function App() {
     }
   };
 
-  const toggleSaveRecipe = (id, e) => {
-    if (e) e.stopPropagation();
-    setSavedRecipeIds(prev => 
-      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
-    );
-    showToast(savedRecipeIds.includes(id) ? "Removed from Recipe Box" : "Saved to Recipe Box");
-  };
-
-  // Authentication Handlers
-  const handleLoginSubmit = async (e) => {
-    e.preventDefault();
-    setLoginError('');
-    setLoginLoading(true);
-
+  // NEW: sign in / sign out
+  const handleLogin = async () => {
     try {
-      const res = await fetch('http://localhost:5000/api/auth/login', {
+      const res = await fetch('http://localhost:5000/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: loginUsername.trim(),
-          password: loginPassword
-        })
+        body: JSON.stringify(loginForm)
       });
-
       const data = await res.json();
-
-      if (data.success) {
-        setCurrentUser(data.user);
-        setShowLoginModal(false);
-        setLoginUsername('');
-        setLoginPassword('');
-        showToast(`Welcome back, ${data.user.username}!`);
-      } else {
-        setLoginError(data.message || 'Invalid username or password');
-      }
+      if (!res.ok) return showToast(data.error || 'Login failed');
+      setCurrentUser(data.user);
+      setToken(data.token);
+      localStorage.setItem('tb_user', JSON.stringify(data.user));
+      localStorage.setItem('tb_token', data.token);
+      setLoginForm({ username: '', password: '' });
+      showToast(`Signed in as ${data.user.username}`);
     } catch (err) {
-      console.error('Login error:', err);
-      setLoginError('Cannot reach backend server. Make sure port 5000 is active.');
-    } finally {
-      setLoginLoading(false);
+      showToast('Could not reach the server');
+    }
+  };
+
+  // NEW: sign up (creates the account, then signs the person in)
+  const handleRegister = async () => {
+    try {
+      const res = await fetch('http://localhost:5000/api/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(signupForm)
+      });
+      const data = await res.json();
+      if (!res.ok) return showToast(data.error || 'Sign up failed');
+      setCurrentUser(data.user);
+      setToken(data.token);
+      localStorage.setItem('tb_user', JSON.stringify(data.user));
+      localStorage.setItem('tb_token', data.token);
+      setSignupForm({ username: '', email: '', password: '' });
+      setShowSignup(false);
+      showToast(`Welcome to TasteBook, ${data.user.username}!`);
+    } catch (err) {
+      showToast('Could not reach the server');
     }
   };
 
   const handleLogout = () => {
     setCurrentUser(null);
-    showToast('Signed out successfully.');
+    setToken('');
+    localStorage.removeItem('tb_user');
+    localStorage.removeItem('tb_token');
+    showToast('Signed out');
+  };
+
+  // NEW: only the author or an admin sees Edit and Delete
+  const canEdit = (r) => currentUser && (currentUser.is_admin || currentUser.user_id === r.authorId);
+
+  const toggleSaveRecipe = (id, e) => {
+    if (e) e.stopPropagation();
+    setSavedRecipeIds(prev =>
+      prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
+    );
+    showToast(savedRecipeIds.includes(id) ? "Removed from Recipe Box" : "Saved to Recipe Box");
   };
 
   // Update existing recipe in database
   const handleSaveEdit = async (updated) => {
     try {
-      await fetch(`http://localhost:5000/api/recipes/${updated.id}`, {
+      const putRes = await fetch(`http://localhost:5000/api/recipes/${updated.id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
         body: JSON.stringify({
           title: updated.title,
           description: updated.subtitle,
@@ -159,6 +173,12 @@ export default function App() {
         })
       });
 
+      // NEW: stop if the server said no (not signed in, or not the author)
+      if (!putRes.ok) {
+        const err = await putRes.json();
+        showToast(err.error || 'Failed to update recipe.');
+        return;
+      }
       setRecipes(prev => prev.map(r => r.id === updated.id ? { ...r, ...updated } : r));
       if (selectedRecipe && selectedRecipe.id === updated.id) {
         setSelectedRecipe(prev => ({ ...prev, ...updated }));
@@ -177,7 +197,16 @@ export default function App() {
     if (!window.confirm("Are you sure you want to delete this recipe tuple?")) return;
 
     try {
-      await fetch(`http://localhost:5000/api/recipes/${id}`, { method: 'DELETE' });
+      const delRes = await fetch(`http://localhost:5000/api/recipes/${id}`, {
+        method: 'DELETE',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      // NEW: stop if the server said no
+      if (!delRes.ok) {
+        const err = await delRes.json();
+        showToast(err.error || 'Failed to delete recipe.');
+        return;
+      }
       setRecipes(prev => prev.filter(r => r.id !== id));
       if (selectedRecipe && selectedRecipe.id === id) setSelectedRecipe(null);
       if (editingRecipe && editingRecipe.id === id) setEditingRecipe(null);
@@ -200,7 +229,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F5F8FC] text-slate-800 font-sans">
-      {/* Toast Notification */}
+      {/* Toast */}
       {toastMessage && (
         <div className="fixed bottom-5 right-5 z-50 bg-[#18529D] text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-2 border border-blue-400">
           <Sparkles className="w-4 h-4 text-amber-300" />
@@ -222,46 +251,32 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Recipe Box Button */}
-            <button 
+            {/* NEW: sign in / sign up / sign out */}
+            {currentUser ? (
+              <>
+                <span className="text-sm font-semibold text-slate-700">Hi, {currentUser.username}</span>
+                <button onClick={handleLogout} className="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 text-sm font-semibold hover:bg-slate-50">Sign out</button>
+              </>
+            ) : (
+              <>
+                <input type="text" placeholder="Username" value={loginForm.username}
+                  onChange={e => setLoginForm({ ...loginForm, username: e.target.value })}
+                  className="w-28 px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500" />
+                <input type="password" placeholder="Password" value={loginForm.password}
+                  onChange={e => setLoginForm({ ...loginForm, password: e.target.value })}
+                  onKeyDown={e => { if (e.key === 'Enter') handleLogin(); }}
+                  className="w-28 px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500" />
+                <button onClick={handleLogin} className="px-3 py-2 bg-[#18529D] text-white rounded-lg text-xs font-semibold hover:bg-blue-800">Sign in</button>
+                <button onClick={() => setShowSignup(true)} className="px-3 py-2 border border-blue-200 text-blue-800 bg-blue-50/50 rounded-lg text-xs font-semibold hover:bg-blue-100/60">Sign up</button>
+              </>
+            )}
+            <button
               onClick={() => showToast(`Recipe Box: ${savedRecipeIds.length} saved dishes`)}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-xl border border-blue-200 text-blue-900 bg-blue-50/50 hover:bg-blue-100/60 font-semibold text-xs sm:text-sm transition"
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-blue-200 text-blue-900 bg-blue-50/50 hover:bg-blue-100/60 font-semibold text-sm transition"
             >
               <Bookmark className="w-4 h-4 text-[#18529D]" />
               <span>Recipe Box ({savedRecipeIds.length})</span>
             </button>
-
-            {/* Authentication Header Section */}
-            {currentUser ? (
-              <div className="flex items-center gap-2 sm:gap-3 pl-2 sm:pl-3 border-l border-slate-200">
-                <div className="w-9 h-9 rounded-xl bg-[#18529D] text-white flex items-center justify-center font-bold text-xs shadow-sm">
-                  {currentUser.username ? currentUser.username[0].toUpperCase() : 'U'}
-                </div>
-                <div className="hidden md:block text-left">
-                  <p className="font-bold text-slate-800 text-xs leading-none">@{currentUser.username}</p>
-                  <p className="text-[10px] text-emerald-600 font-semibold mt-0.5">Signed In</p>
-                </div>
-                <button
-                  onClick={handleLogout}
-                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition-colors border border-red-100"
-                  title="Sign Out"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Sign Out</span>
-                </button>
-              </div>
-            ) : (
-              <button
-                onClick={() => {
-                  setLoginError('');
-                  setShowLoginModal(true);
-                }}
-                className="flex items-center gap-1.5 px-4 py-2 bg-[#18529D] hover:bg-[#144280] text-white font-semibold text-xs sm:text-sm rounded-xl shadow-sm transition-colors"
-              >
-                <LogIn className="w-4 h-4" />
-                <span>Sign In</span>
-              </button>
-            )}
           </div>
         </div>
       </header>
@@ -278,8 +293,8 @@ export default function App() {
 
           <div className="relative max-w-2xl mx-auto">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-blue-400" />
-            <input 
-              type="text" 
+            <input
+              type="text"
               placeholder="Search recipes, categories, or keywords..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -306,7 +321,7 @@ export default function App() {
               {pantryIngredients.map((ing, i) => (
                 <span key={i} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 text-xs font-semibold border border-blue-200">
                   {ing}
-                  <button 
+                  <button
                     onClick={() => setPantryIngredients(pantryIngredients.filter((_, idx) => idx !== i))}
                     className="hover:text-red-500"
                   >
@@ -317,8 +332,8 @@ export default function App() {
             </div>
 
             <div className="flex gap-2">
-              <input 
-                type="text" 
+              <input
+                type="text"
                 placeholder="Add ingredient..."
                 value={newIngredientInput}
                 onChange={e => setNewIngredientInput(e.target.value)}
@@ -330,7 +345,7 @@ export default function App() {
                 }}
                 className="flex-1 px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500"
               />
-              <button 
+              <button
                 onClick={() => {
                   if (newIngredientInput.trim()) {
                     setPantryIngredients([...pantryIngredients, newIngredientInput.trim()]);
@@ -354,8 +369,8 @@ export default function App() {
                   key={cat}
                   onClick={() => setSelectedCategory(cat)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                    selectedCategory === cat 
-                      ? 'bg-[#18529D] text-white shadow-sm' 
+                    selectedCategory === cat
+                      ? 'bg-[#18529D] text-white shadow-sm'
                       : 'bg-white text-slate-600 border border-slate-200 hover:border-blue-300'
                   }`}
                 >
@@ -373,25 +388,31 @@ export default function App() {
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {filteredRecipes.map((r) => (
-                <div 
-                  key={r.id} 
+                <div
+                  key={r.id}
                   onClick={() => handleOpenRecipe(r)}
                   className="bg-white rounded-2xl border border-blue-100 p-5 shadow-sm hover:shadow-md transition cursor-pointer flex flex-col justify-between"
                 >
                   <div>
+                    {/* NEW: recipe image (comes from the image_url column) */}
+                    {r.image && (
+                      <img src={r.image} alt={r.title} className="w-full h-40 object-cover rounded-xl mb-3" />
+                    )}
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 uppercase tracking-wider">
                         {r.category}
                       </span>
                       <div className="flex items-center gap-2">
-                        <button 
+                        {canEdit(r) && (
+                        <button
                           onClick={(e) => { e.stopPropagation(); setEditingRecipe(r); }}
                           className="p-1 rounded-lg text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition"
                           title="Edit Recipe"
                         >
                           <Edit2 className="w-4 h-4" />
                         </button>
-                        <button 
+                        )}
+                        <button
                           onClick={(e) => toggleSaveRecipe(r.id, e)}
                           className="p-1 rounded-lg text-slate-400 hover:text-[#18529D] hover:bg-blue-50 transition"
                         >
@@ -426,72 +447,6 @@ export default function App() {
         </section>
       </main>
 
-      {/* Sign In Modal */}
-      {showLoginModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-blue-100 relative">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-              <div className="flex items-center gap-2 text-[#18529D] font-bold text-base">
-                <ChefHat className="w-5 h-5" />
-                <h3>Sign In to TasteBook</h3>
-              </div>
-              <button 
-                onClick={() => setShowLoginModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {loginError && (
-              <div className="mb-4 p-2.5 rounded-lg bg-red-50 text-red-600 text-xs border border-red-100">
-                {loginError}
-              </div>
-            )}
-
-            <form onSubmit={handleLoginSubmit} className="space-y-3 text-xs">
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Username or Email
-                </label>
-                <input 
-                  type="text" 
-                  required
-                  placeholder="e.g. chef_kasandra"
-                  value={loginUsername}
-                  onChange={e => setLoginUsername(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 mb-1">
-                  Password
-                </label>
-                <input 
-                  type="password" 
-                  required
-                  placeholder="••••••••"
-                  value={loginPassword}
-                  onChange={e => setLoginPassword(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 text-xs"
-                />
-              </div>
-
-              <div className="pt-2">
-                <button 
-                  type="submit"
-                  disabled={loginLoading}
-                  className="w-full py-2.5 bg-[#18529D] text-white rounded-xl font-semibold text-xs hover:bg-[#144280] transition disabled:opacity-50"
-                >
-                  {loginLoading ? 'Authenticating...' : 'Sign In'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
       {/* Recipe Details Modal */}
       {selectedRecipe && !editingRecipe && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
@@ -501,19 +456,23 @@ export default function App() {
                 {selectedRecipe.category} • {selectedRecipe.difficulty}
               </span>
               <div className="flex items-center gap-2">
-                <button 
+                {canEdit(selectedRecipe) && (
+                  <>
+                <button
                   onClick={() => setEditingRecipe(selectedRecipe)}
                   className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-blue-200 text-blue-700 bg-blue-50 hover:bg-blue-100 text-xs font-semibold"
                 >
                   <Edit2 className="w-3.5 h-3.5" /> Edit
                 </button>
-                <button 
+                <button
                   onClick={(e) => handleDeleteRecipe(selectedRecipe.id, e)}
                   className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 text-red-600 bg-red-50 hover:bg-red-100 text-xs font-semibold"
                 >
                   <Trash2 className="w-3.5 h-3.5" /> Delete
                 </button>
-                <button 
+                  </>
+                )}
+                <button
                   onClick={() => setSelectedRecipe(null)}
                   className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
                 >
@@ -564,7 +523,7 @@ export default function App() {
               </ol>
             </div>
 
-            <button 
+            <button
               onClick={() => setSelectedRecipe(null)}
               className="w-full py-2.5 bg-[#18529D] text-white rounded-xl font-semibold text-sm hover:bg-blue-800 transition"
             >
@@ -588,9 +547,9 @@ export default function App() {
             <div className="space-y-4 text-xs">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Title</label>
-                <input 
-                  type="text" 
-                  value={editingRecipe.title} 
+                <input
+                  type="text"
+                  value={editingRecipe.title}
                   onChange={e => setEditingRecipe({ ...editingRecipe, title: e.target.value })}
                   className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-blue-500"
                 />
@@ -598,9 +557,9 @@ export default function App() {
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Description</label>
-                <textarea 
+                <textarea
                   rows="2"
-                  value={editingRecipe.subtitle} 
+                  value={editingRecipe.subtitle}
                   onChange={e => setEditingRecipe({ ...editingRecipe, subtitle: e.target.value })}
                   className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-blue-500"
                 />
@@ -609,18 +568,18 @@ export default function App() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Cook Time</label>
-                  <input 
-                    type="text" 
-                    value={editingRecipe.cookTime} 
+                  <input
+                    type="text"
+                    value={editingRecipe.cookTime}
                     onChange={e => setEditingRecipe({ ...editingRecipe, cookTime: e.target.value })}
                     className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-blue-500"
                   />
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Servings</label>
-                  <input 
-                    type="number" 
-                    value={editingRecipe.servings} 
+                  <input
+                    type="number"
+                    value={editingRecipe.servings}
                     onChange={e => setEditingRecipe({ ...editingRecipe, servings: parseInt(e.target.value) || 1 })}
                     className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-blue-500"
                   />
@@ -629,17 +588,77 @@ export default function App() {
             </div>
 
             <div className="flex justify-end gap-2 mt-6">
-              <button 
+              <button
                 onClick={() => setEditingRecipe(null)}
                 className="px-4 py-2 border rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-50"
               >
                 Cancel
               </button>
-              <button 
+              <button
                 onClick={() => handleSaveEdit(editingRecipe)}
                 className="px-4 py-2 bg-[#18529D] text-white rounded-lg text-xs font-semibold hover:bg-[#144280] transition"
               >
                 Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* NEW: Sign Up Modal */}
+      {showSignup && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-blue-100">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+              <h3 className="font-bold text-slate-900 text-base">Create your account</h3>
+              <button onClick={() => setShowSignup(false)}>
+                <X className="w-5 h-5 text-slate-400" />
+              </button>
+            </div>
+
+            <div className="space-y-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Username</label>
+                <input
+                  type="text"
+                  value={signupForm.username}
+                  onChange={e => setSignupForm({ ...signupForm, username: e.target.value })}
+                  className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Email</label>
+                <input
+                  type="email"
+                  value={signupForm.email}
+                  onChange={e => setSignupForm({ ...signupForm, email: e.target.value })}
+                  className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Password (at least 8 characters)</label>
+                <input
+                  type="password"
+                  value={signupForm.password}
+                  onChange={e => setSignupForm({ ...signupForm, password: e.target.value })}
+                  onKeyDown={e => { if (e.key === 'Enter') handleRegister(); }}
+                  className="w-full px-3 py-2 border rounded-lg focus:outline-none focus:border-blue-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 mt-6">
+              <button
+                onClick={() => setShowSignup(false)}
+                className="px-4 py-2 border rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleRegister}
+                className="px-4 py-2 bg-[#18529D] text-white rounded-lg text-xs font-semibold hover:bg-[#144280] transition"
+              >
+                Create account
               </button>
             </div>
           </div>
