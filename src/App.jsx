@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Search, Star, Clock, ChefHat, 
-  Sparkles, X, ArrowRight, Bookmark, Edit2, Trash2
+  Sparkles, X, ArrowRight, Bookmark, Edit2, Trash2, LogIn, LogOut, User
 } from 'lucide-react';
 
 export default function App() {
@@ -15,6 +15,14 @@ export default function App() {
   const [savedRecipeIds, setSavedRecipeIds] = useState([1]);
   const [toastMessage, setToastMessage] = useState('');
 
+  // Authentication State
+  const [currentUser, setCurrentUser] = useState(null);
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loginLoading, setLoginLoading] = useState(false);
+
   // Pantry Matcher state
   const [pantryIngredients, setPantryIngredients] = useState([
     'Bananas', 'Greek Yogurt', 'Flour', 'Butter', 'Eggs', 'Avocado', 'Shrimp'
@@ -23,22 +31,23 @@ export default function App() {
 
   // Fetch all recipes from MySQL backend
   const fetchAllRecipes = () => {
+    setLoading(true);
     fetch('http://localhost:5000/api/recipes')
       .then(res => res.json())
       .then(data => {
         if (Array.isArray(data)) {
           const mapped = data.map(r => ({
-            id: r.recipe_id,
-            title: r.title,
-            subtitle: r.description,
-            category: r.category,
-            difficulty: r.difficulty,
-            prepTime: `${r.prep_time} mins`,
-            cookTime: `${r.cook_time} mins`,
-            servings: r.servings,
+            id: r.recipe_id || r.id,
+            title: r.title || r.recipe_name || 'Untitled Recipe',
+            subtitle: r.description || '',
+            category: r.category || 'Main Course',
+            difficulty: r.difficulty || 'Medium',
+            prepTime: `${r.prep_time || 15} mins`,
+            cookTime: `${r.cook_time || 30} mins`,
+            servings: r.servings || 4,
             calories: r.calories || 320,
-            rating: parseFloat(r.rating) || 5.0,
-            reviewsCount: r.reviews_count || 0,
+            rating: parseFloat(r.average_rating || r.rating) || 5.0,
+            reviewsCount: r.rating_count || r.reviews_count || 0,
             author: r.author || 'Chef',
             ingredients: [],
             steps: []
@@ -69,12 +78,14 @@ export default function App() {
       const detailed = await res.json();
       setSelectedRecipe({
         ...recipe,
-        ingredients: detailed.ingredients 
-          ? detailed.ingredients.map(i => `${i.amount} ${i.unit} ${i.name}`)
+        ingredients: detailed.ingredients && detailed.ingredients.length > 0
+          ? detailed.ingredients.map(i => `${i.quantity || i.amount || ''} ${i.unit || ''} ${i.name || ''}`.trim())
           : ['No ingredient details available.'],
-        steps: detailed.steps 
-          ? detailed.steps.map(s => s.instruction_text)
-          : ['No instruction steps available.']
+        steps: detailed.instructions && detailed.instructions.length > 0
+          ? detailed.instructions.map(s => s.instruction_text || s)
+          : (detailed.steps && detailed.steps.length > 0
+              ? detailed.steps.map(s => s.instruction_text || s)
+              : ['No instruction steps available.'])
       });
     } catch (err) {
       console.error("Error fetching recipe details:", err);
@@ -88,6 +99,46 @@ export default function App() {
       prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]
     );
     showToast(savedRecipeIds.includes(id) ? "Removed from Recipe Box" : "Saved to Recipe Box");
+  };
+
+  // Authentication Handlers
+  const handleLoginSubmit = async (e) => {
+    e.preventDefault();
+    setLoginError('');
+    setLoginLoading(true);
+
+    try {
+      const res = await fetch('http://localhost:5000/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: loginUsername.trim(),
+          password: loginPassword
+        })
+      });
+
+      const data = await res.json();
+
+      if (data.success) {
+        setCurrentUser(data.user);
+        setShowLoginModal(false);
+        setLoginUsername('');
+        setLoginPassword('');
+        showToast(`Welcome back, ${data.user.username}!`);
+      } else {
+        setLoginError(data.message || 'Invalid username or password');
+      }
+    } catch (err) {
+      console.error('Login error:', err);
+      setLoginError('Cannot reach backend server. Make sure port 5000 is active.');
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleLogout = () => {
+    setCurrentUser(null);
+    showToast('Signed out successfully.');
   };
 
   // Update existing recipe in database
@@ -149,7 +200,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F5F8FC] text-slate-800 font-sans">
-      {/* Toast */}
+      {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-5 right-5 z-50 bg-[#18529D] text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-2 border border-blue-400">
           <Sparkles className="w-4 h-4 text-amber-300" />
@@ -171,13 +222,46 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3">
+            {/* Recipe Box Button */}
             <button 
               onClick={() => showToast(`Recipe Box: ${savedRecipeIds.length} saved dishes`)}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-blue-200 text-blue-900 bg-blue-50/50 hover:bg-blue-100/60 font-semibold text-sm transition"
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl border border-blue-200 text-blue-900 bg-blue-50/50 hover:bg-blue-100/60 font-semibold text-xs sm:text-sm transition"
             >
               <Bookmark className="w-4 h-4 text-[#18529D]" />
               <span>Recipe Box ({savedRecipeIds.length})</span>
             </button>
+
+            {/* Authentication Header Section */}
+            {currentUser ? (
+              <div className="flex items-center gap-2 sm:gap-3 pl-2 sm:pl-3 border-l border-slate-200">
+                <div className="w-9 h-9 rounded-xl bg-[#18529D] text-white flex items-center justify-center font-bold text-xs shadow-sm">
+                  {currentUser.username ? currentUser.username[0].toUpperCase() : 'U'}
+                </div>
+                <div className="hidden md:block text-left">
+                  <p className="font-bold text-slate-800 text-xs leading-none">@{currentUser.username}</p>
+                  <p className="text-[10px] text-emerald-600 font-semibold mt-0.5">Signed In</p>
+                </div>
+                <button
+                  onClick={handleLogout}
+                  className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition-colors border border-red-100"
+                  title="Sign Out"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sign Out</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => {
+                  setLoginError('');
+                  setShowLoginModal(true);
+                }}
+                className="flex items-center gap-1.5 px-4 py-2 bg-[#18529D] hover:bg-[#144280] text-white font-semibold text-xs sm:text-sm rounded-xl shadow-sm transition-colors"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Sign In</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -195,7 +279,7 @@ export default function App() {
           <div className="relative max-w-2xl mx-auto">
             <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-blue-400" />
             <input 
-              type="text"
+              type="text" 
               placeholder="Search recipes, categories, or keywords..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -341,6 +425,72 @@ export default function App() {
           )}
         </section>
       </main>
+
+      {/* Sign In Modal */}
+      {showLoginModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-blue-100 relative">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
+              <div className="flex items-center gap-2 text-[#18529D] font-bold text-base">
+                <ChefHat className="w-5 h-5" />
+                <h3>Sign In to TasteBook</h3>
+              </div>
+              <button 
+                onClick={() => setShowLoginModal(false)}
+                className="text-slate-400 hover:text-slate-600 p-1"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {loginError && (
+              <div className="mb-4 p-2.5 rounded-lg bg-red-50 text-red-600 text-xs border border-red-100">
+                {loginError}
+              </div>
+            )}
+
+            <form onSubmit={handleLoginSubmit} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Username or Email
+                </label>
+                <input 
+                  type="text" 
+                  required
+                  placeholder="e.g. chef_kasandra"
+                  value={loginUsername}
+                  onChange={e => setLoginUsername(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Password
+                </label>
+                <input 
+                  type="password" 
+                  required
+                  placeholder="••••••••"
+                  value={loginPassword}
+                  onChange={e => setLoginPassword(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 text-xs"
+                />
+              </div>
+
+              <div className="pt-2">
+                <button 
+                  type="submit"
+                  disabled={loginLoading}
+                  className="w-full py-2.5 bg-[#18529D] text-white rounded-xl font-semibold text-xs hover:bg-[#144280] transition disabled:opacity-50"
+                >
+                  {loginLoading ? 'Authenticating...' : 'Sign In'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Recipe Details Modal */}
       {selectedRecipe && !editingRecipe && (
