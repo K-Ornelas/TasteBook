@@ -88,19 +88,39 @@ app.post('/api/register', async (req, res) => {
     if (password.length < 8) {
       return res.status(400).json({ error: 'Password must be at least 8 characters' });
     }
+
+    const cleanUsername = username.trim();
+    const cleanEmail = email.trim();
+
+    // NEW: check the username and the email separately, so the message says which one is taken
+    const [taken] = await db.query(
+      'SELECT username, email FROM users WHERE username = ? OR email = ?',
+      [cleanUsername, cleanEmail]
+    );
+    if (taken.some(u => u.username.toLowerCase() === cleanUsername.toLowerCase())) {
+      return res.status(409).json({ error: 'That username is already taken' });
+    }
+    if (taken.some(u => u.email.toLowerCase() === cleanEmail.toLowerCase())) {
+      return res.status(409).json({ error: 'That email is already registered' });
+    }
+
     // The password is scrambled with bcrypt, so the real password is never stored
     const passwordHash = await bcrypt.hash(password, 10);
     // is_admin is never taken from the client, so everyone who signs up is a normal user
     const [result] = await db.query(
       'INSERT INTO users (username, email, password_hash, is_admin) VALUES (?, ?, ?, 0)',
-      [username.trim(), email.trim(), passwordHash]
+      [cleanUsername, cleanEmail, passwordHash]
     );
-    const user = { user_id: result.insertId, username: username.trim(), is_admin: false };
+    const user = { user_id: result.insertId, username: cleanUsername, is_admin: false };
     const token = jwt.sign(user, JWT_SECRET, { expiresIn: '2h' });
     res.status(201).json({ token, user });
   } catch (err) {
+    // Backup: if two people sign up at the exact same moment, the database still blocks the duplicate
     if (err.code === 'ER_DUP_ENTRY') {
-      return res.status(409).json({ error: 'That username or email is already taken' });
+      const emailClash = String(err.message).toLowerCase().includes('email');
+      return res.status(409).json({
+        error: emailClash ? 'That email is already registered' : 'That username is already taken'
+      });
     }
     res.status(500).json({ error: err.message });
   }
