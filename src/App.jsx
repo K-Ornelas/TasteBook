@@ -30,6 +30,15 @@ export default function App() {
   ]);
   const [newIngredientInput, setNewIngredientInput] = useState('');
 
+  const recipeImages = {
+  "Rustic Honey Banana Bread":"/recipe_photos/Banana-bread-recipe-rustic-honey-5-of-7.webp",
+  "Beef Noodle Stir Fry": "/recipe_photos/beef_noodle_stir_fry.jpg",
+  "Crispy Chili-Oil Avocado Toast": "/recipe_photos/crispy_chili_oil_avocado_toast.jpg",
+  "Mexican-Style Shrimp Cocktail": "/recipe_photos/Mexican_shrimp_cocktail.jpg",
+  "Classic Vanilla Bean Cheesecake": "/recipe_photos/vanilla_bean_cheesecake.jpg",
+  "Shrimp Pasta":"/recipe_photos/Shrimp_pasta.jpg"
+};
+
   // Fetch all recipes from MySQL backend
   const fetchAllRecipes = () => {
     fetch('http://localhost:5000/api/recipes')
